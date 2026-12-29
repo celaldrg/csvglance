@@ -236,3 +236,50 @@ func TestNum(t *testing.T) {
 		}
 	}
 }
+
+func TestSelectColumns(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "people.csv")
+	if err := os.WriteFile(path, []byte("name,age,city\nAda,36,London\nLinus,28\nGrace,45,Paris,extra\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out, errb bytes.Buffer
+	if code := run([]string{"-json", "-select", "city, 2,3", path}, &out, &errb); code != 0 {
+		t.Fatalf("exit %d: %s", code, errb.String())
+	}
+	var got struct {
+		Rows    int
+		Ragged  int `json:"ragged_rows"`
+		Columns []ColumnJSON
+	}
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Rows != 3 || got.Ragged != 2 || len(got.Columns) != 2 {
+		t.Fatalf("profile = %s", out.String())
+	}
+	city, age := got.Columns[0], got.Columns[1]
+	if city.Name != "city" || city.Nulls != 1 || age.Name != "age" || age.Min == nil || *age.Min != 28 {
+		t.Errorf("columns = %s", out.String())
+	}
+
+	out.Reset()
+	if code := run([]string{"-no-header", "-select", "2", path}, &out, &errb); code != 0 {
+		t.Fatalf("exit %d: %s", code, errb.String())
+	}
+	if s := out.String(); !strings.Contains(s, "4 rows") || !strings.Contains(s, "2  col2") || strings.Contains(s, "col1") {
+		t.Errorf("headerless output = %s", s)
+	}
+}
+
+func TestSelectInvalidColumn(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "duplicate.csv")
+	if err := os.WriteFile(path, []byte("id,id\n1,2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for selector, want := range map[string]int{"id": 1, "missing": 1, "0": 1, "3": 1, "1,,2": 2, "": 2} {
+		var out, errb bytes.Buffer
+		if code := run([]string{"-select", selector, path}, &out, &errb); code != want || !strings.Contains(errb.String(), "-select") {
+			t.Errorf("select %q: exit %d, stderr %q", selector, code, errb.String())
+		}
+	}
+}

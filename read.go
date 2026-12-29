@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -104,6 +105,7 @@ func open(path string) (*source, error) {
 
 type options struct {
 	delim        rune // 0 = detect
+	selection    []string
 	noHeader     bool
 	decimalComma int // -1 auto, 0 off, 1 on
 	maxRows      int64
@@ -119,6 +121,53 @@ type Profile struct {
 	DecimalComma bool      `json:"decimal_comma"`
 	Truncated    bool      `json:"truncated"`
 	Columns      []*Column `json:"-"`
+}
+
+// Resolve selectors once per file, before allocating statistics or starting workers.
+func (o options) columns(header []string) ([]*Column, error) {
+	name := func(i int) string {
+		if s := strings.TrimSpace(header[i]); !o.noHeader && s != "" {
+			return s
+		}
+		return fmt.Sprintf("col%d", i+1)
+	}
+	if len(o.selection) == 0 {
+		cols := make([]*Column, len(header))
+		for i := range header {
+			cols[i] = newColumn(name(i), i)
+		}
+		return cols, nil
+	}
+
+	byName := make(map[string]int, len(header))
+	for i := range header {
+		key := name(i)
+		if _, exists := byName[key]; exists {
+			byName[key] = -1
+		} else {
+			byName[key] = i
+		}
+	}
+	seen := make(map[int]bool)
+	var cols []*Column
+	for _, part := range o.selection {
+		i, ok := byName[part]
+		if n, err := strconv.Atoi(part); err == nil {
+			if n < 1 || n > len(header) {
+				return nil, fmt.Errorf("column %d out of range (1-%d)", n, len(header))
+			}
+			i = n - 1
+		} else if !ok {
+			return nil, fmt.Errorf("unknown column %q", part)
+		} else if i < 0 {
+			return nil, fmt.Errorf("ambiguous column %q, use its index", part)
+		}
+		if !seen[i] {
+			cols = append(cols, newColumn(name(i), i))
+			seen[i] = true
+		}
+	}
+	return cols, nil
 }
 
 func profileReader(src *source, o options) (*Profile, error) {
@@ -147,18 +196,17 @@ func profileReader(src *source, o options) (*Profile, error) {
 
 	header, err := cr.Read()
 	if errors.Is(err, io.EOF) {
+		if len(o.selection) != 0 {
+			return nil, fmt.Errorf("%s: -select: file has no columns", src.name)
+		}
 		return p, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", src.name, err)
 	}
-	cols := make([]*Column, len(header))
-	for i, h := range header {
-		name := strings.TrimSpace(h)
-		if o.noHeader || name == "" {
-			name = fmt.Sprintf("col%d", i+1)
-		}
-		cols[i] = newColumn(name)
+	cols, err := o.columns(header)
+	if err != nil {
+		return nil, fmt.Errorf("%s: -select: %w", src.name, err)
 	}
 
 	// Columns are independent, so they are split across workers; every worker sees every batch of rows
@@ -176,8 +224,8 @@ func profileReader(src *source, o options) (*Profile, error) {
 					c := cols[ci]
 					for _, rec := range batch {
 						v := ""
-						if ci < len(rec) {
-							v = rec[ci]
+						if c.index < len(rec) {
+							v = rec[c.index]
 						}
 						c.add(v, dec, nulls)
 					}
@@ -211,7 +259,7 @@ func profileReader(src *source, o options) (*Profile, error) {
 			break
 		}
 		p.Rows++
-		if len(rec) != len(cols) {
+		if len(rec) != len(header) {
 			p.RaggedRows++
 		}
 		batch = append(batch, rec)

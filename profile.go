@@ -10,7 +10,8 @@ const exactDistinctLimit = 100_000
 
 // Column accumulates statistics for one column in a single pass.
 type Column struct {
-	Name string
+	Name  string
+	index int // position in the input record
 
 	rows, nulls int64
 	nBool       int64
@@ -29,8 +30,8 @@ type Column struct {
 	distinct *distinct
 }
 
-func newColumn(name string) *Column {
-	return &Column{Name: name, min: math.Inf(1), max: math.Inf(-1), lenMin: math.MaxInt, distinct: newDistinct(exactDistinctLimit), firstBad: map[Kind]string{}}
+func newColumn(name string, index int) *Column {
+	return &Column{Name: name, index: index, min: math.Inf(1), max: math.Inf(-1), lenMin: math.MaxInt, distinct: newDistinct(exactDistinctLimit), firstBad: map[Kind]string{}}
 }
 
 func (c *Column) add(v string, decimalComma bool, nulls nullSet) {
