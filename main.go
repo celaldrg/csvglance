@@ -47,6 +47,17 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("csvglance", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	delim := fs.String("d", "", "delimiter: , ; tab | (default: detect)")
+	var selection []string
+	fs.Func("select", "profile only these `columns` (comma-separated names or 1-based indexes)", func(s string) error {
+		selection = strings.Split(s, ",")
+		for i, part := range selection {
+			selection[i] = strings.TrimSpace(part)
+			if selection[i] == "" {
+				return fmt.Errorf("empty column selector")
+			}
+		}
+		return nil
+	})
 	noHeader := fs.Bool("no-header", false, "first row is data, not column names")
 	decimal := fs.String("decimal", "auto", "decimal separator: auto (comma when delimiter is ;), dot, comma")
 	maxRows := fs.Int64("n", 0, "read at most n data rows (0 = all)")
@@ -70,7 +81,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fs.Usage()
 		return 2
 	}
-	o := options{noHeader: *noHeader, maxRows: *maxRows, decimalComma: -1}
+	o := options{selection: selection, noHeader: *noHeader, maxRows: *maxRows, decimalComma: -1}
 	if *nullFlag != "" {
 		o.nulls = strings.Split(*nullFlag, ",")
 	}
@@ -184,7 +195,7 @@ func printProfile(w io.Writer, p *Profile, top int, elapsed time.Duration) {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "#\tCOLUMN\tTYPE\tFILLED\tDISTINCT\tRANGE\tMEAN\tTOP VALUES")
 	var notes []string
-	for i, c := range p.Columns {
+	for _, c := range p.Columns {
 		n, est := c.distinct.count()
 		dist := group(n)
 		if est {
@@ -220,7 +231,7 @@ func printProfile(w io.Writer, p *Profile, top int, elapsed time.Duration) {
 			}
 			tops = append(tops, fmt.Sprintf("%s (%s%s)", clip(e.value, 18), ge, human(float64(e.count), "")))
 		}
-		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", i+1, clip(c.Name, 28), c.Kind(), fill, dist, rng, mean, strings.Join(tops, ", "))
+		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", c.index+1, clip(c.Name, 28), c.Kind(), fill, dist, rng, mean, strings.Join(tops, ", "))
 
 		if k, bad, ex := c.Almost(); bad > 0 {
 			notes = append(notes, fmt.Sprintf("%s looks like %s but %s value(s) are not, e.g. %q", c.Name, k, group(bad), clip(ex, 30)))

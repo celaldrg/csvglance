@@ -140,10 +140,22 @@ csvglance [flags] file.csv [more.csv.gz ...]      use - for stdin
   -n int           read at most n data rows (0 = all)
   -no-header       first row is data, not column names
   -null string     extra comma-separated values to treat as missing, e.g. NA,-,?
+  -select columns  profile only these columns (comma-separated names or 1-based indexes)
   -top int         top values to show per column (default 3)
 ```
 
-Exit codes: `0` ok, `1` a file could not be read or parsed, `2` usage error.
+Use `-select` to profile a few columns of a wide file.
+
+```sh
+csvglance -select il,tutar,2 examples/siparisler.csv
+```
+
+This prints `il`, `tutar` and the second column (`tarih`) in that order. The table keeps the original column numbers.
+Names are case-sensitive. Use positions for numeric or duplicate names and for files with `-no-header`.
+Selecting the same column twice includes it once. A missing or ambiguous column is an error for that file.
+Row length checks still use the full input width.
+
+Exit codes: `0` ok, `1` a file could not be read, parsed or matched to the selection, `2` usage error.
 
 ## How it works
 
